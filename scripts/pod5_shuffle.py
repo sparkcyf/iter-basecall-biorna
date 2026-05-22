@@ -1,5 +1,8 @@
 """
-Bonito POD5 Utils adding shuffle terms
+Bonito POD5 reader with file-level shuffle for iterative labeling.
+Shuffles the order of pod5 files to ensure randomized read order in training data.
+
+Compatible with bonito v1.1.0.
 """
 
 from glob import glob
@@ -11,8 +14,8 @@ import random
 
 import numpy as np
 import bonito.reader
-from tqdm import tqdm
 from pod5 import Reader
+
 
 class Read(bonito.reader.Read):
 
@@ -57,8 +60,8 @@ class Read(bonito.reader.Read):
         self.offset = self.calibration.offset
         self.scaled = self.scaling * (self.raw.astype(np.float32) + self.offset)
         self.scaling_strategy = ("quantile" if scaling_strategy is None else
-                                 scaling_strategy.get("strategy","quantile")) 
-        
+                                 scaling_strategy.get("strategy", "quantile"))
+
         self.shift, self.scale = bonito.reader.normalisation(self.scaled, scaling_strategy, norm_params)
         self.trimmed_samples = bonito.reader.trim(self.scaled, threshold=self.scale * 2.4 + self.shift) if do_trim else 0
 
@@ -66,8 +69,6 @@ class Read(bonito.reader.Read):
         self.template_duration = self.duration - (self.trimmed_samples / self.sample_rate)
 
         self.signal = (self.scaled[self.trimmed_samples:] - self.shift) / self.scale
-        # self.signal = np.concatenate((self.signal[0:1500],self.signal))
-
 
 
 def pod5_reads(pod5_file, read_ids, skip=False):
@@ -75,7 +76,9 @@ def pod5_reads(pod5_file, read_ids, skip=False):
     Get all the reads from the `pod5_file`.
     """
     if read_ids is not None:
-        yield from Reader(pod5_file).reads(selection=[UUID(rid) for rid in read_ids], missing_ok=True, preload=["samples"])
+        yield from Reader(pod5_file).reads(
+            selection=[UUID(rid) for rid in read_ids], missing_ok=True, preload=["samples"]
+        )
     elif skip:
         for read in Reader(pod5_file).reads(preload=["samples"]):
             if str(read.read_id) not in read_ids:
@@ -86,7 +89,7 @@ def pod5_reads(pod5_file, read_ids, skip=False):
 
 def get_read_groups(directory, model, read_ids=None, skip=False, n_proc=1, recursive=False, cancel=None):
     """
-    Get all the read meta data for a given `directory` using the pod5 run info table
+    Get all the read meta data for a given `directory` using the pod5 run info table.
     """
     groups = set()
     num_reads = 0
@@ -113,16 +116,17 @@ def get_read_groups(directory, model, read_ids=None, skip=False, n_proc=1, recur
     return groups, num_reads
 
 
-def get_reads(directory, read_ids=None, skip=False, n_proc=1, recursive=False, do_trim=True, scaling_strategy=None, norm_params=None, cancel=None):
+def get_reads(directory, read_ids=None, skip=False, n_proc=1, recursive=False,
+              do_trim=True, scaling_strategy=None, norm_params=None, cancel=None):
     """
-    Get all reads in a given `directory`.
+    Get all reads in a given `directory`, with pod5 files shuffled for randomization.
     """
     pattern = "**/*.pod5" if recursive else "*.pod5"
     pod5_files = [Path(x) for x in glob(directory + "/" + pattern, recursive=True)]
     random.shuffle(pod5_files)
-    pod5_files = iter(pod5_files)
     for pod5_file in pod5_files:
         for read in pod5_reads(pod5_file, read_ids, skip):
-            yield Read(read, pod5_file, do_trim=do_trim, scaling_strategy=scaling_strategy, norm_params=norm_params)
+            yield Read(read, pod5_file, do_trim=do_trim,
+                       scaling_strategy=scaling_strategy, norm_params=norm_params)
             if cancel is not None and cancel.is_set():
                 return
